@@ -1,0 +1,162 @@
+import * as fs from "fs";
+import * as path from "path";
+import { exec } from "child_process";
+import { promisify } from "util";
+import sharp from "sharp";
+import { detectNSFWRegions, type NSFWDetectionResult } from "./gemini";
+
+const execAsync = promisify(exec);
+
+export interface ProcessingResult {
+  success: boolean;
+  originalThumbnailPath?: string;
+  processedThumbnailPath?: string;
+  nsfwDetectionResults?: NSFWDetectionResult;
+  processingTime?: string;
+  error?: string;
+}
+
+export class VideoProcessor {
+  private uploadsDir: string;
+  private thumbnailsDir: string;
+
+  constructor() {
+    this.uploadsDir = path.join(process.cwd(), "uploads");
+    this.thumbnailsDir = path.join(process.cwd(), "thumbnails");
+    
+    // Ensure directories exist
+    if (!fs.existsSync(this.uploadsDir)) {
+      fs.mkdirSync(this.uploadsDir, { recursive: true });
+    }
+    if (!fs.existsSync(this.thumbnailsDir)) {
+      fs.mkdirSync(this.thumbnailsDir, { recursive: true });
+    }
+  }
+
+  async extractThumbnail(videoPath: string, outputPath: string): Promise<void> {
+    try {
+      // Use FFmpeg to extract thumbnail at 3 seconds
+      const command = `ffmpeg -i "${videoPath}" -ss 00:00:03 -vframes 1 -f image2 "${outputPath}" -y`;
+      await execAsync(command);
+      
+      if (!fs.existsSync(outputPath)) {
+        throw new Error("Thumbnail extraction failed - output file not created");
+      }
+    } catch (error) {
+      console.error("Error extracting thumbnail:", error);
+      throw new Error("Failed to extract thumbnail from video");
+    }
+  }
+
+  async blurRegions(imagePath: string, outputPath: string, regions: Array<{x: number, y: number, width: number, height: number}>): Promise<void> {
+    try {
+      const image = sharp(imagePath);
+      const metadata = await image.metadata();
+      
+      if (!metadata.width || !metadata.height) {
+        throw new Error("Could not get image dimensions");
+      }
+
+      let processedImage = image.clone();
+
+      for (const region of regions) {
+        // Convert percentage coordinates to pixel coordinates
+        const x = Math.round((region.x / 100) * metadata.width);
+        const y = Math.round((region.y / 100) * metadata.height);
+        const width = Math.round((region.width / 100) * metadata.width);
+        const height = Math.round((region.height / 100) * metadata.height);
+
+        // Extract the region to blur
+        const regionBuffer = await image
+          .extract({ left: x, top: y, width, height })
+          .blur(20) // Heavy blur for NSFW content
+          .toBuffer();
+
+        // Composite the blurred region back onto the image
+        processedImage = processedImage.composite([{
+          input: regionBuffer,
+          left: x,
+          top: y,
+        }]);
+      }
+
+      await processedImage.jpeg({ quality: 90 }).toFile(outputPath);
+    } catch (error) {
+      console.error("Error blurring image regions:", error);
+      throw new Error("Failed to blur image regions");
+    }
+  }
+
+  async blurEntireImage(imagePath: string, outputPath: string): Promise<void> {
+    try {
+      await sharp(imagePath)
+        .blur(15)
+        .jpeg({ quality: 90 })
+        .toFile(outputPath);
+    } catch (error) {
+      console.error("Error blurring entire image:", error);
+      throw new Error("Failed to blur image");
+    }
+  }
+
+  async processVideo(videoPath: string, jobId: string): Promise<ProcessingResult> {
+    const startTime = Date.now();
+    
+    try {
+      // Generate file paths
+      const originalThumbnailPath = path.join(this.thumbnailsDir, `${jobId}_original.jpg`);
+      const processedThumbnailPath = path.join(this.thumbnailsDir, `${jobId}_processed.jpg`);
+
+      // Step 1: Extract thumbnail
+      await this.extractThumbnail(videoPath, originalThumbnailPath);
+
+      // Step 2: Analyze for NSFW content
+      const nsfwResults = await detectNSFWRegions(originalThumbnailPath);
+
+      // Step 3: Apply blurring if needed
+      if (nsfwResults.isNSFW) {
+        if (nsfwResults.regions && nsfwResults.regions.length > 0) {
+          // Blur specific regions
+          await this.blurRegions(originalThumbnailPath, processedThumbnailPath, nsfwResults.regions);
+        } else {
+          // Blur entire image as fallback
+          await this.blurEntireImage(originalThumbnailPath, processedThumbnailPath);
+        }
+      } else {
+        // Copy original as processed since no NSFW content detected
+        fs.copyFileSync(originalThumbnailPath, processedThumbnailPath);
+      }
+
+      const processingTime = `${Date.now() - startTime}ms`;
+
+      return {
+        success: true,
+        originalThumbnailPath,
+        processedThumbnailPath,
+        nsfwDetectionResults: nsfwResults,
+        processingTime,
+      };
+    } catch (error) {
+      console.error("Error processing video:", error);
+      return {
+        success: false,
+        error: error instanceof Error ? error.message : "Unknown error occurred",
+        processingTime: `${Date.now() - startTime}ms`,
+      };
+    }
+  }
+
+  cleanup(filePaths: string[]): void {
+    filePaths.forEach(filePath => {
+      try {
+        if (fs.existsSync(filePath)) {
+          fs.unlinkSync(filePath);
+        }
+      } catch (error) {
+        console.error(`Error cleaning up file ${filePath}:`, error);
+      }
+    });
+  }
+}
+
+export const videoProcessor = new VideoProcessor();
