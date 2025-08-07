@@ -95,23 +95,30 @@ export async function detectNSFWRegions(imagePath: string): Promise<NSFWDetectio
           },
         },
         { 
-          text: `Look at this image carefully. I need you to identify any visible sensitive body parts that should be blurred for family viewing.
+          text: `Look at this image carefully. I need you to identify ONLY the exact sensitive body parts that need blurring.
 
-Specifically look for:
-- Male genitals (penis, testicles)  
-- Female genitals (vulva)
-- Nipples (both male and female)
-- Exposed breasts (full exposure, not just cleavage)
-- Exposed buttocks
+IMPORTANT: Only mark tiny specific areas, NOT large body regions:
 
-For each sensitive part you find, tell me the approximate location as percentages of the image (x, y position and width, height of the area).
+TARGET AREAS (mark only these exact spots):
+- Nipples (just the nipple area, not whole breast)
+- Male genitals (penis/testicles only)  
+- Female genitals (vulva area only)
+- Exposed buttocks crack/anus area
 
-Respond in this exact format:
-ANALYSIS: [describe what you see]
-NSFW: [YES or NO]
-REGIONS: [if YES, list each region as "x,y,width,height" - for example "25,30,10,15" for a region that starts 25% from left, 30% from top, is 10% wide and 15% tall]
+DO NOT MARK:
+- Entire breasts or chest area
+- Stomach, belly, or torso areas  
+- General nudity without visible genitals/nipples
+- Covered or hidden sensitive parts
 
-If no sensitive parts are visible, just respond with NSFW: NO` 
+For each tiny sensitive spot you find, give me SMALL coordinates (like 3-8% width/height maximum).
+
+Format:
+ANALYSIS: [what specific parts you see]
+NSFW: [YES only if actual nipples/genitals are visible]
+REGIONS: [tiny areas only - example "45,35,4,6" for a small nipple area]
+
+If no actual nipples/genitals are clearly visible, respond with NSFW: NO` 
         },
       ],
     });
@@ -136,7 +143,11 @@ If no sensitive parts are visible, just respond with NSFW: NO`
           if (coordinates) {
             regions = coordinates.map(coord => {
               const [x, y, width, height] = coord.split(',').map(Number);
-              return { x, y, width, height, confidence: 0.8 };
+              // Limit region size to max 8% to ensure only tiny sensitive areas are blurred
+              const maxSize = 8;
+              const limitedWidth = Math.min(width, maxSize);
+              const limitedHeight = Math.min(height, maxSize);
+              return { x, y, width: limitedWidth, height: limitedHeight, confidence: 0.8 };
             });
           }
         }

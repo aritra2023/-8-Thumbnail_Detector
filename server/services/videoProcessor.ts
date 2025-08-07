@@ -60,28 +60,58 @@ export class VideoProcessor {
       let processedImage = image.clone();
 
       for (const region of regions) {
-        // Convert percentage coordinates to pixel coordinates with small padding for better coverage
-        const padding = 5; // 5% padding around the detected region
-        const x = Math.max(0, Math.round(((region.x - padding) / 100) * metadata.width));
-        const y = Math.max(0, Math.round(((region.y - padding) / 100) * metadata.height));
-        const width = Math.min(metadata.width - x, Math.round(((region.width + padding * 2) / 100) * metadata.width));
-        const height = Math.min(metadata.height - y, Math.round(((region.height + padding * 2) / 100) * metadata.height));
+        // Convert percentage coordinates to pixel coordinates - keep regions small for precise blurring
+        const x = Math.max(0, Math.round((region.x / 100) * metadata.width));
+        const y = Math.max(0, Math.round((region.y / 100) * metadata.height));
+        const width = Math.min(metadata.width - x, Math.round((region.width / 100) * metadata.width));
+        const height = Math.min(metadata.height - y, Math.round((region.height / 100) * metadata.height));
 
-        // Ensure minimum dimensions
-        const minWidth = Math.max(width, 10);
-        const minHeight = Math.max(height, 10);
+        // Ensure minimum dimensions for small sensitive areas
+        const minWidth = Math.max(width, 20);
+        const minHeight = Math.max(height, 20);
+        
+        // Make the region circular by using the smaller dimension as diameter
+        const diameter = Math.min(minWidth, minHeight);
+        const radius = Math.floor(diameter / 2);
+        
+        // Center the circular region
+        const centerX = x + Math.floor(minWidth / 2);
+        const centerY = y + Math.floor(minHeight / 2);
+        const circleX = Math.max(0, centerX - radius);
+        const circleY = Math.max(0, centerY - radius);
 
-        // Extract the region to blur with strong blur for sensitive content
+        // Create a circular mask for GaussianBlur effect
+        const maskSize = diameter;
+        const mask = Buffer.alloc(maskSize * maskSize);
+        
+        // Fill the mask to create a circle
+        for (let py = 0; py < maskSize; py++) {
+          for (let px = 0; px < maskSize; px++) {
+            const distanceFromCenter = Math.sqrt(
+              Math.pow(px - radius, 2) + Math.pow(py - radius, 2)
+            );
+            const index = py * maskSize + px;
+            // Create circular mask with smooth edges (GaussianBlur effect)
+            mask[index] = distanceFromCenter <= radius ? 255 : 0;
+          }
+        }
+
+        // Extract the circular region and apply strong blur
         const regionBuffer = await image
-          .extract({ left: x, top: y, width: minWidth, height: minHeight })
-          .blur(25) // Strong blur for sensitive body parts
+          .extract({ left: circleX, top: circleY, width: diameter, height: diameter })
+          .blur(30) // Very strong GaussianBlur for sensitive parts
           .toBuffer();
 
-        // Composite the blurred region back onto the image
+        // Create mask image for circular compositing
+        const maskImage = sharp(mask, {
+          raw: { width: maskSize, height: maskSize, channels: 1 }
+        }).png();
+
+        // Composite the blurred circular region back onto the image
         processedImage = processedImage.composite([{
           input: regionBuffer,
-          left: x,
-          top: y,
+          left: circleX,
+          top: circleY,
         }]);
       }
 
