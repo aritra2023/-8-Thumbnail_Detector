@@ -85,90 +85,85 @@ export async function detectNSFWRegions(imagePath: string): Promise<NSFWDetectio
   try {
     const imageBytes = fs.readFileSync(imagePath);
     
-    const prompt = `Analyze this image and identify ONLY specific sensitive body parts that should be blurred for family-friendly viewing.
-
-    ONLY detect and mark regions containing these specific body parts:
-    - Male genitals (penis, testicles)
-    - Female genitals (vulva, vagina)  
-    - Nipples (male or female)
-    - Breasts (if clearly exposed, not just cleavage)
-    - Buttocks (if fully exposed)
-    
-    DO NOT blur:
-    - General nudity that doesn't show specific genitals/nipples
-    - Suggestive poses or clothing
-    - Non-sexual nudity (artistic, medical)
-    - Partial nudity without visible sensitive parts
-    - Violence, gore, or other content
-
-    For each sensitive region found, provide precise bounding boxes (x, y, width, height as percentages 0-100).
-    Be very specific - only blur the exact area of the sensitive body part, not the entire person or surrounding areas.
-
-    Respond with a JSON object containing:
-    - isNSFW: boolean (true ONLY if specific sensitive body parts are clearly visible)
-    - confidence: number (0-1, confidence in detection of specific body parts)
-    - regions: array of precise bounding boxes for each sensitive body part found
-    - description: string (specify exactly which body parts were detected)
-
-    Be precise, not conservative - only blur what actually needs to be blurred.`;
-
-    const contents = [
-      {
-        inlineData: {
-          data: imageBytes.toString("base64"),
-          mimeType: "image/jpeg",
-        },
-      },
-      prompt,
-    ];
-
     const response = await ai.models.generateContent({
-      model: "gemini-2.5-pro",
-      config: {
-        responseMimeType: "application/json",
-        responseSchema: {
-          type: "object",
-          properties: {
-            isNSFW: { type: "boolean" },
-            confidence: { type: "number" },
-            regions: {
-              type: "array",
-              items: {
-                type: "object",
-                properties: {
-                  x: { type: "number" },
-                  y: { type: "number" },
-                  width: { type: "number" },
-                  height: { type: "number" },
-                  confidence: { type: "number" },
-                },
-                required: ["x", "y", "width", "height", "confidence"],
-              },
-            },
-            description: { type: "string" },
+      model: "gemini-2.5-flash",
+      contents: [
+        {
+          inlineData: {
+            data: imageBytes.toString("base64"),
+            mimeType: "image/jpeg",
           },
-          required: ["isNSFW", "confidence", "description"],
         },
-      },
-      contents: contents,
+        { 
+          text: `Look at this image carefully. I need you to identify any visible sensitive body parts that should be blurred for family viewing.
+
+Specifically look for:
+- Male genitals (penis, testicles)  
+- Female genitals (vulva)
+- Nipples (both male and female)
+- Exposed breasts (full exposure, not just cleavage)
+- Exposed buttocks
+
+For each sensitive part you find, tell me the approximate location as percentages of the image (x, y position and width, height of the area).
+
+Respond in this exact format:
+ANALYSIS: [describe what you see]
+NSFW: [YES or NO]
+REGIONS: [if YES, list each region as "x,y,width,height" - for example "25,30,10,15" for a region that starts 25% from left, 30% from top, is 10% wide and 15% tall]
+
+If no sensitive parts are visible, just respond with NSFW: NO` 
+        },
+      ],
     });
 
-    const rawJson = response.text;
+    let result: NSFWDetectionResult;
     
-    if (rawJson) {
-      const result: NSFWDetectionResult = JSON.parse(rawJson);
-      return result;
+    if (response.text) {
+      console.log("Gemini Response:", response.text);
+      
+      const text = response.text.toLowerCase();
+      const isNSFW = text.includes('nsfw: yes');
+      
+      // Extract regions if found
+      let regions: Array<{x: number, y: number, width: number, height: number, confidence: number}> = [];
+      
+      if (isNSFW) {
+        const regionsMatch = response.text.match(/regions:\s*(.+?)(?:\n|$)/i);
+        if (regionsMatch) {
+          const regionsText = regionsMatch[1];
+          // Parse comma-separated coordinates like "25,30,10,15"
+          const coordinates = regionsText.match(/\d+,\d+,\d+,\d+/g);
+          if (coordinates) {
+            regions = coordinates.map(coord => {
+              const [x, y, width, height] = coord.split(',').map(Number);
+              return { x, y, width, height, confidence: 0.8 };
+            });
+          }
+        }
+      }
+      
+      result = {
+        isNSFW,
+        confidence: isNSFW ? 0.8 : 0.2,
+        regions,
+        description: response.text.substring(0, 300),
+      };
     } else {
-      throw new Error("Empty response from Gemini API");
+      throw new Error("No response from Gemini API");
     }
+    
+    console.log("NSFW Detection Result:", JSON.stringify(result, null, 2));
+    return result;
+    
   } catch (error) {
     console.error("Error detecting NSFW regions:", error);
-    // Return conservative result on error - blur entire image
+    
+    // Return safe result on error - no blur applied
     return {
-      isNSFW: true,
-      confidence: 0.8,
-      regions: [{ x: 0, y: 0, width: 100, height: 100, confidence: 0.8 }],
-      description: "Error during analysis - entire image marked for blurring for safety",
+      isNSFW: false,
+      confidence: 0.0,
+      regions: [],
+      description: `Error during analysis: ${error instanceof Error ? error.message : 'Unknown error'} - processing without blur`,
     };
   }
 }
