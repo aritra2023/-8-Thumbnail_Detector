@@ -99,17 +99,19 @@ export async function detectNSFWRegions(imagePath: string): Promise<NSFWDetectio
 
 IMPORTANT: Only mark tiny specific areas, NOT large body regions:
 
-TARGET AREAS (mark only these exact spots):
-- Nipples (just the nipple area, not whole breast)
-- Male genitals (penis/testicles only)  
-- Female genitals (vulva area only)
-- Exposed buttocks crack/anus area
+TARGET AREAS (mark these if visible):
+- Nipples (male or female)
+- Penis or testicles
+- Vulva or vagina
+- Exposed buttocks/anus
+- Any clearly visible intimate body parts
 
-DO NOT MARK:
-- Entire breasts or chest area
-- Stomach, belly, or torso areas  
-- General nudity without visible genitals/nipples
-- Covered or hidden sensitive parts
+MARK AS NSFW if you see:
+- Sexual acts or positions
+- Touching of genitals
+- Oral contact with genitals
+- Clear nudity with visible private parts
+- Any intimate sexual activity
 
 For each tiny sensitive spot you find, give me SMALL coordinates (like 3-8% width/height maximum).
 
@@ -160,7 +162,14 @@ If no actual nipples/genitals are clearly visible, respond with NSFW: NO`
         description: response.text.substring(0, 300),
       };
     } else {
-      throw new Error("No response from Gemini API");
+      console.error("Empty response from Gemini API");
+      // For empty responses, return a more permissive result to avoid blocking processing
+      result = {
+        isNSFW: true, // Mark as NSFW when uncertain to ensure content gets analyzed
+        confidence: 0.5,
+        regions: [],
+        description: "Empty response from API - marked for processing",
+      };
     }
     
     console.log("NSFW Detection Result:", JSON.stringify(result, null, 2));

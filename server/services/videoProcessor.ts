@@ -41,8 +41,8 @@ export class VideoProcessor {
         fs.mkdirSync(tempDir, { recursive: true });
       }
 
-      // Extract frames at different timestamps (3s, 6s, 9s, 12s, 15s)
-      const timestamps = ['00:00:03', '00:00:06', '00:00:09', '00:00:12', '00:00:15'];
+      // Extract frames at different timestamps - more comprehensive sampling
+      const timestamps = ['00:00:02', '00:00:05', '00:00:08', '00:00:11', '00:00:14', '00:00:17', '00:00:20', '00:00:25', '00:00:30'];
       const frameFiles: string[] = [];
 
       for (let i = 0; i < timestamps.length; i++) {
@@ -71,9 +71,19 @@ export class VideoProcessor {
         try {
           const analysis = await detectNSFWRegions(frameFile);
           const regionsCount = analysis.regions ? analysis.regions.length : 0;
-          const nsfwScore = analysis.isNSFW ? (analysis.confidence * regionsCount) : 0;
           
-          console.log(`Frame ${frameFile}: NSFW=${analysis.isNSFW}, Score=${nsfwScore}, Regions=${regionsCount}`);
+          // Score calculation: prioritize frames with actual NSFW content
+          let nsfwScore = 0;
+          if (analysis.isNSFW) {
+            // Give higher base score for any NSFW content
+            nsfwScore = analysis.confidence * 10;
+            // Bonus for multiple regions detected
+            if (regionsCount > 0) {
+              nsfwScore += regionsCount * 5;
+            }
+          }
+          
+          console.log(`Frame ${frameFile}: NSFW=${analysis.isNSFW}, Score=${nsfwScore}, Regions=${regionsCount}, Confidence=${analysis.confidence}`);
           
           if (nsfwScore > highestNSFWScore) {
             highestNSFWScore = nsfwScore;
@@ -82,6 +92,12 @@ export class VideoProcessor {
         } catch (analysisError) {
           console.log(`Could not analyze frame ${frameFile}:`, analysisError);
         }
+      }
+
+      // If no NSFW content found in any frame, use the middle frame as fallback
+      if (highestNSFWScore === 0) {
+        console.log("No NSFW content detected in any frame, using middle frame");
+        bestFrame = frameFiles[Math.floor(frameFiles.length / 2)];
       }
 
       // Copy the best frame as the final thumbnail
@@ -217,13 +233,17 @@ export class VideoProcessor {
       // Step 3: Apply blurring if needed
       if (nsfwResults.isNSFW) {
         if (nsfwResults.regions && nsfwResults.regions.length > 0) {
-          // Blur specific regions
+          console.log(`Applying circular blur to ${nsfwResults.regions.length} sensitive regions`);
+          // Blur specific regions with circular masks
           await this.blurRegions(originalThumbnailPath, processedThumbnailPath, nsfwResults.regions);
         } else {
-          // Blur entire image as fallback
-          await this.blurEntireImage(originalThumbnailPath, processedThumbnailPath);
+          console.log("NSFW detected but no specific regions found - applying light blur to center area");
+          // Apply light blur to center area as likely location of sensitive content
+          const centerRegion = { x: 35, y: 35, width: 30, height: 30, confidence: 0.6 };
+          await this.blurRegions(originalThumbnailPath, processedThumbnailPath, [centerRegion]);
         }
       } else {
+        console.log("No NSFW content detected - copying original thumbnail");
         // Copy original as processed since no NSFW content detected
         fs.copyFileSync(originalThumbnailPath, processedThumbnailPath);
       }
