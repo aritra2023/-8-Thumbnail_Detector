@@ -7,6 +7,7 @@ This is a full-stack video processing application that allows users to upload vi
 ## User Preferences
 
 Preferred communication style: Simple, everyday language.
+NSFW Detection Preference: Selective blurring - only blur specific sensitive body parts (genitals, nipples) rather than entire thumbnails.
 
 ## System Architecture
 
@@ -44,9 +45,10 @@ The schema supports job tracking with statuses (pending, processing, completed, 
 
 ### AI Integration
 - **Service**: Google Gemini AI (gemini-2.5-pro model)
-- **Purpose**: Analyzes extracted thumbnails for NSFW content detection
-- **Output**: Confidence scores, safety assessments, and descriptive analysis
-- **Configuration**: Conservative detection approach - defaults to NSFW when uncertain
+- **Purpose**: Selective NSFW content detection - only identifies specific sensitive body parts
+- **Target Detection**: Male/female genitals, nipples, exposed breasts, exposed buttocks
+- **Output**: Precise bounding boxes for selective blurring, confidence scores, and descriptive analysis
+- **Configuration**: Precision-focused approach - only blurs actual sensitive parts, not entire regions
 
 ### File Management
 - Organized file storage with separate directories for uploads and thumbnails

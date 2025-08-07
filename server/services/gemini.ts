@@ -85,22 +85,32 @@ export async function detectNSFWRegions(imagePath: string): Promise<NSFWDetectio
   try {
     const imageBytes = fs.readFileSync(imagePath);
     
-    const prompt = `Analyze this image for NSFW content and identify specific regions that contain inappropriate content.
+    const prompt = `Analyze this image and identify ONLY specific sensitive body parts that should be blurred for family-friendly viewing.
 
-    Look for:
-    - Nudity or sexual content
-    - Violence or gore  
-    - Inappropriate or adult content
+    ONLY detect and mark regions containing these specific body parts:
+    - Male genitals (penis, testicles)
+    - Female genitals (vulva, vagina)  
+    - Nipples (male or female)
+    - Breasts (if clearly exposed, not just cleavage)
+    - Buttocks (if fully exposed)
+    
+    DO NOT blur:
+    - General nudity that doesn't show specific genitals/nipples
+    - Suggestive poses or clothing
+    - Non-sexual nudity (artistic, medical)
+    - Partial nudity without visible sensitive parts
+    - Violence, gore, or other content
 
-    If NSFW content is found, try to identify the approximate regions (bounding boxes) where the inappropriate content is located.
+    For each sensitive region found, provide precise bounding boxes (x, y, width, height as percentages 0-100).
+    Be very specific - only blur the exact area of the sensitive body part, not the entire person or surrounding areas.
 
     Respond with a JSON object containing:
-    - isNSFW: boolean (true if any NSFW content is detected)
-    - confidence: number (0-1, confidence in the detection)
-    - regions: array of objects with x, y, width, height (as percentages 0-100 of image dimensions) and confidence for each inappropriate region
-    - description: string (brief description of what was detected)
+    - isNSFW: boolean (true ONLY if specific sensitive body parts are clearly visible)
+    - confidence: number (0-1, confidence in detection of specific body parts)
+    - regions: array of precise bounding boxes for each sensitive body part found
+    - description: string (specify exactly which body parts were detected)
 
-    Be conservative - when in doubt, mark as NSFW and blur larger regions to ensure safety.`;
+    Be precise, not conservative - only blur what actually needs to be blurred.`;
 
     const contents = [
       {

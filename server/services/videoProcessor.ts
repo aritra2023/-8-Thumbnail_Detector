@@ -60,16 +60,21 @@ export class VideoProcessor {
       let processedImage = image.clone();
 
       for (const region of regions) {
-        // Convert percentage coordinates to pixel coordinates
-        const x = Math.round((region.x / 100) * metadata.width);
-        const y = Math.round((region.y / 100) * metadata.height);
-        const width = Math.round((region.width / 100) * metadata.width);
-        const height = Math.round((region.height / 100) * metadata.height);
+        // Convert percentage coordinates to pixel coordinates with small padding for better coverage
+        const padding = 5; // 5% padding around the detected region
+        const x = Math.max(0, Math.round(((region.x - padding) / 100) * metadata.width));
+        const y = Math.max(0, Math.round(((region.y - padding) / 100) * metadata.height));
+        const width = Math.min(metadata.width - x, Math.round(((region.width + padding * 2) / 100) * metadata.width));
+        const height = Math.min(metadata.height - y, Math.round(((region.height + padding * 2) / 100) * metadata.height));
 
-        // Extract the region to blur
+        // Ensure minimum dimensions
+        const minWidth = Math.max(width, 10);
+        const minHeight = Math.max(height, 10);
+
+        // Extract the region to blur with strong blur for sensitive content
         const regionBuffer = await image
-          .extract({ left: x, top: y, width, height })
-          .blur(20) // Heavy blur for NSFW content
+          .extract({ left: x, top: y, width: minWidth, height: minHeight })
+          .blur(25) // Strong blur for sensitive body parts
           .toBuffer();
 
         // Composite the blurred region back onto the image
