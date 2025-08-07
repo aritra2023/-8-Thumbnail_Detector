@@ -35,9 +35,75 @@ export class VideoProcessor {
 
   async extractThumbnail(videoPath: string, outputPath: string): Promise<void> {
     try {
-      // Use FFmpeg to extract thumbnail at 3 seconds
-      const command = `ffmpeg -i "${videoPath}" -ss 00:00:03 -vframes 1 -f image2 "${outputPath}" -y`;
-      await execAsync(command);
+      // Extract multiple frames to find the one with most sensitive content
+      const tempDir = path.join(this.thumbnailsDir, 'temp');
+      if (!fs.existsSync(tempDir)) {
+        fs.mkdirSync(tempDir, { recursive: true });
+      }
+
+      // Extract frames at different timestamps (3s, 6s, 9s, 12s, 15s)
+      const timestamps = ['00:00:03', '00:00:06', '00:00:09', '00:00:12', '00:00:15'];
+      const frameFiles: string[] = [];
+
+      for (let i = 0; i < timestamps.length; i++) {
+        const frameFile = path.join(tempDir, `frame_${i}.jpg`);
+        const command = `ffmpeg -i "${videoPath}" -ss ${timestamps[i]} -vframes 1 -f image2 "${frameFile}" -y`;
+        
+        try {
+          await execAsync(command);
+          if (fs.existsSync(frameFile)) {
+            frameFiles.push(frameFile);
+          }
+        } catch (frameError) {
+          console.log(`Could not extract frame at ${timestamps[i]}, continuing...`);
+        }
+      }
+
+      if (frameFiles.length === 0) {
+        throw new Error("Could not extract any frames from video");
+      }
+
+      // Analyze each frame to find the one with most NSFW content
+      let bestFrame = frameFiles[0];
+      let highestNSFWScore = 0;
+
+      for (const frameFile of frameFiles) {
+        try {
+          const analysis = await detectNSFWRegions(frameFile);
+          const regionsCount = analysis.regions ? analysis.regions.length : 0;
+          const nsfwScore = analysis.isNSFW ? (analysis.confidence * regionsCount) : 0;
+          
+          console.log(`Frame ${frameFile}: NSFW=${analysis.isNSFW}, Score=${nsfwScore}, Regions=${regionsCount}`);
+          
+          if (nsfwScore > highestNSFWScore) {
+            highestNSFWScore = nsfwScore;
+            bestFrame = frameFile;
+          }
+        } catch (analysisError) {
+          console.log(`Could not analyze frame ${frameFile}:`, analysisError);
+        }
+      }
+
+      // Copy the best frame as the final thumbnail
+      fs.copyFileSync(bestFrame, outputPath);
+
+      // Clean up temporary files
+      frameFiles.forEach(file => {
+        try {
+          if (fs.existsSync(file)) fs.unlinkSync(file);
+        } catch (cleanupError) {
+          console.log(`Could not clean up ${file}`);
+        }
+      });
+
+      // Remove temp directory if empty
+      try {
+        fs.rmdirSync(tempDir);
+      } catch (dirError) {
+        console.log(`Could not remove temp directory`);
+      }
+
+      console.log(`Selected best thumbnail with NSFW score: ${highestNSFWScore}`);
       
       if (!fs.existsSync(outputPath)) {
         throw new Error("Thumbnail extraction failed - output file not created");
